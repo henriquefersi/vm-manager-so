@@ -1,0 +1,390 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[brazil]{babel}
+\usepackage[margin=2.4cm]{geometry}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{enumitem}
+\usepackage{titlesec}
+\usepackage{fancyhdr}
+\usepackage{hyperref}
+\usepackage{amssymb}
+
+\definecolor{azulpuc}{HTML}{1F4E5F}
+\definecolor{dourado}{HTML}{C9A227}
+\definecolor{cinzacodigo}{HTML}{F5F5F5}
+\definecolor{comentcor}{HTML}{6A8759}
+\definecolor{kwcor}{HTML}{1F4E5F}
+
+\hypersetup{colorlinks=true, linkcolor=azulpuc, urlcolor=azulpuc}
+
+\titleformat{\section}{\Large\bfseries\color{azulpuc}}{\thesection}{0.6em}{}
+\titleformat{\subsection}{\large\bfseries\color{azulpuc}}{\thesubsection}{0.6em}{}
+
+\pagestyle{fancy}
+\fancyhf{}
+\rhead{\small Gerenciador de Memória Virtual}
+\lhead{\small Trabalho Prático 2 --- Sistemas Operacionais}
+\cfoot{\thepage}
+
+\lstset{
+  basicstyle=\ttfamily\small,
+  backgroundcolor=\color{cinzacodigo},
+  commentstyle=\color{comentcor},
+  keywordstyle=\color{kwcor}\bfseries,
+  numberstyle=\tiny\color{gray},
+  numbers=left, numbersep=8pt,
+  frame=single, rulecolor=\color{gray!40},
+  breaklines=true, showstringspaces=false,
+  language=C, tabsize=2, captionpos=b,
+  xleftmargin=14pt
+}
+
+\begin{document}
+
+%==================== CAPA ====================
+\begin{titlepage}
+\centering
+\vspace*{1.5cm}
+{\scshape\large Pontifícia Universidade Católica de Minas Gerais\par}
+{\scshape Bacharelado em Engenharia de Software\par}
+\vspace{0.4cm}
+{\large Sistemas Operacionais\par}
+\vspace{2.8cm}
+{\color{azulpuc}\rule{\linewidth}{1.2pt}\par}
+\vspace{0.6cm}
+{\Huge\bfseries Projetando um Gerenciador\\[0.2cm] de Memória Virtual\par}
+\vspace{0.5cm}
+{\large Trabalho Prático 2 --- Relatório Técnico\par}
+{\color{dourado}\rule{\linewidth}{1.2pt}\par}
+\vspace{3cm}
+{\large Tradução de endereços com TLB, tabela de páginas,\\
+paginação por demanda e substituição por LRU aproximado (\textit{aging})\par}
+\vfill
+{\large Belo Horizonte\par 2026\par}
+\end{titlepage}
+
+\tableofcontents
+\newpage
+
+%==================== 1. INTRODUÇÃO ====================
+\section{Introdução e Fundamentação Teórica}
+
+A \textbf{memória virtual} permite a um processo enxergar um espaço de
+endereçamento contínuo e independente da memória física disponível. Esse
+desacoplamento é obtido pela \textbf{paginação}: o espaço lógico é dividido em
+\emph{páginas} de tamanho fixo e a memória física em \emph{quadros}
+(\textit{frames}) de mesmo tamanho. Cabe ao gerenciador de memória traduzir cada
+endereço lógico emitido pela CPU em um endereço físico real.
+
+Este trabalho completa, em linguagem C, um \textbf{projeto-base} fornecido pelo
+professor: um simulador desse processo de tradução para um espaço virtual de
+$2^{16} = 65.536$ bytes. Cada endereço lógico de 16 bits é decomposto em dois
+campos de 8 bits:
+
+\begin{itemize}[noitemsep]
+  \item \textbf{Número da página} (8 bits mais significativos): índice na tabela
+        de páginas, com $2^8 = 256$ páginas possíveis.
+  \item \textbf{Deslocamento} (\textit{offset}, 8 bits menos significativos):
+        posição dentro da página, de 0 a 255.
+\end{itemize}
+
+\subsection{Tabela de páginas e TLB}
+
+A \textbf{tabela de páginas} mapeia cada número de página para o quadro físico que
+a contém. Como consultá-la a cada acesso é custoso, emprega-se uma \textbf{TLB}
+(\textit{Translation Lookaside Buffer}): uma cache associativa pequena (16
+entradas) que guarda as traduções mais recentes. O fluxo é: extrai-se a página e
+consulta-se o TLB; em \emph{acerto} obtém-se o quadro imediatamente; em
+\emph{omissão} recorre-se à tabela de páginas, que pode devolver o quadro ou gerar
+uma \textbf{falta de página}.
+
+\subsection{Paginação por demanda}
+
+Sob \textbf{paginação por demanda}, uma página só é trazida para a memória física
+quando referenciada. A memória de retaguarda (\textit{backing store}) é o arquivo
+binário \texttt{BACKING\_STORE.bin} (65.536 bytes), tratado como arquivo de acesso
+aleatório: na falta, leem-se os 256 bytes da página a partir do deslocamento
+$p \times 256$ e os armazena em um quadro.
+
+\subsection{Substituição de páginas e LRU aproximado (\textit{aging})}
+
+Como a memória física (32.768 bytes / 128 quadros) é menor que o espaço virtual
+(65.536 bytes / 256 páginas), nem todas as páginas cabem simultaneamente. Na falta
+sem quadros livres, é preciso \textbf{substituir} uma página residente. O ideal
+seria o \textbf{LRU} (\textit{Least Recently Used}), caro por exigir registrar o
+instante de cada acesso. Usa-se então a aproximação por \textbf{envelhecimento}
+(\textit{aging}): cada página mantém um \textbf{bit de referência} R e um
+\textbf{contador de 8 bits}. A cada acesso, para toda página residente:
+
+\begin{enumerate}[noitemsep]
+  \item desloca-se o contador uma posição à direita;
+  \item insere-se o bit R no bit \emph{mais significativo};
+  \item zera-se o bit R.
+\end{enumerate}
+
+Páginas acessadas recentemente acumulam 1s nos bits altos (contadores
+\emph{maiores}); páginas ociosas decaem. Na substituição escolhe-se a página de
+\textbf{menor contador}, aproximando o LRU sem armazenar históricos.
+
+%==================== 2. ARQUITETURA ====================
+\section{Arquitetura e Estruturas de Dados}
+
+O projeto-base adota uma organização modular com \textbf{estado global}
+encapsulado em cada unidade de compilação (variáveis \texttt{static}). As
+interfaces ficam em \texttt{include/} e as implementações em \texttt{src/}:
+
+\begin{center}
+\begin{tabular}{@{}ll@{}}
+\toprule
+\textbf{Módulo} & \textbf{Responsabilidade} \\
+\midrule
+\texttt{config.h}      & Constantes do sistema (tamanhos, caminho do backing) \\
+\texttt{tlb}           & TLB de 16 entradas com política FIFO \\
+\texttt{page\_table}   & Tabela de 256 entradas \emph{e} metadados do \textit{aging} \\
+\texttt{memory}        & Memória física, \textit{demand paging} e escolha da vítima \\
+\texttt{statistics}    & Contadores e cálculo das taxas finais \\
+\texttt{main}          & Laço de tradução que integra os módulos \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Uma decisão de projeto marcante do template é manter os metadados do \textit{aging}
+\textbf{na própria tabela de páginas}, e não na memória física. Assim, cada entrada
+da tabela carrega bit de referência e contador:
+
+\begin{lstlisting}[caption={Estruturas do TLB e da tabela de páginas (include/)}]
+typedef struct {            /* tlb_entry_t */
+    int page;
+    int frame;
+    int valid;
+} tlb_entry_t;
+
+typedef struct {            /* page_table_entry_t */
+    int frame;
+    int valid;
+    unsigned char reference_bit;  /* bit R do aging          */
+    unsigned char aging_counter;  /* contador de 8 bits      */
+} page_table_entry_t;
+\end{lstlisting}
+
+A memória física é um vetor bidimensional indexado por \texttt{[quadro][offset]},
+acompanhado do mapeamento \texttt{frame\_to\_page}, que registra qual página ocupa
+cada quadro (\texttt{-1} indica quadro livre):
+
+\begin{lstlisting}[caption={Memória física e mapeamento quadro->página (src/memory.c)}]
+static signed char physical_memory[NUM_FRAMES][FRAME_SIZE]; /* 128 x 256 */
+static int frame_to_page[NUM_FRAMES];                       /* -1 = livre */
+\end{lstlisting}
+
+Note-se que a função \texttt{select\_victim\_page()} retorna o \emph{número da
+página} vítima (e não o quadro); o quadro correspondente é obtido em seguida por
+\texttt{page\_table\_get\_frame()}, mantendo a tabela de páginas como fonte única
+de verdade sobre o mapeamento.
+
+%==================== 3. IMPLEMENTAÇÃO ====================
+\section{Implementação e Decisões de Projeto}
+
+O desenvolvimento consistiu em completar as funções marcadas com \texttt{TODO} no
+projeto-base, preservando assinaturas e formato de saída originais.
+
+\subsection{Extração de página e deslocamento (main.c)}
+
+Apenas os 16 bits inferiores importam:
+
+\begin{lstlisting}
+logical_address = logical_address & 0xFFFF;
+int page   = (logical_address >> 8) & 0xFF;  /* 8 bits altos */
+int offset = logical_address & 0xFF;         /* 8 bits baixos */
+\end{lstlisting}
+
+\subsection{Fluxo de tradução}
+
+O laço principal segue a hierarquia TLB $\rightarrow$ tabela de páginas
+$\rightarrow$ \textit{backing store}, contabilizando acertos e faltas, e ao final
+de cada acesso marca a referência da página e aplica o \textit{tick} de
+envelhecimento. O endereço físico é montado como
+\texttt{frame * FRAME\_SIZE + offset}.
+
+\subsection{Política FIFO do TLB (tlb.c)}
+
+A inserção segue a política documentada no template: se a página já existe,
+atualiza-se o quadro; se há entrada inválida, ela é reutilizada; caso contrário,
+substitui-se a entrada mais antiga, indicada pelo índice circular
+\texttt{fifo\_next}. A função \texttt{tlb\_remove()} invalida a entrada de uma
+página removida da memória.
+
+\subsection{Aging na tabela de páginas (page\_table.c)}
+
+\begin{lstlisting}[caption={Tick de envelhecimento sobre páginas válidas}]
+void page_table_update_aging(void) {
+    for (int i = 0; i < PAGE_TABLE_SIZE; i++) {
+        if (!page_table[i].valid) continue;
+        page_table[i].aging_counter >>= 1;
+        if (page_table[i].reference_bit)
+            page_table[i].aging_counter |= 0x80;
+        page_table[i].reference_bit = 0;
+    }
+}
+\end{lstlisting}
+
+\textbf{Decisão de projeto:} ao carregar uma página
+(\texttt{page\_table\_update}), reiniciam-se \texttt{reference\_bit} e
+\texttt{aging\_counter}, garantindo que toda página recém-trazida comece o
+envelhecimento do zero. O intervalo de atualização é \emph{cada acesso}, conforme
+o projeto-base.
+
+\subsection{Falta de página e invalidação coordenada (memory.c)}
+
+Na falta, busca-se um quadro livre; não havendo, seleciona-se a página de menor
+contador, \textbf{invalidando-a tanto na tabela de páginas quanto no TLB} antes de
+reutilizar seu quadro. A leitura usa acesso aleatório ao arquivo:
+
+\begin{lstlisting}
+fseek(backing, (long) page * PAGE_SIZE, SEEK_SET);
+fread(physical_memory[frame], 1, PAGE_SIZE, backing);
+\end{lstlisting}
+
+%==================== 4. RESULTADOS ====================
+\section{Testes Realizados e Análise dos Resultados}
+
+\subsection{Metodologia}
+
+O script \texttt{generate\_data.py} do projeto-base (semente fixa = 42) gera o
+\texttt{BACKING\_STORE.bin} e dois conjuntos de \textbf{10.000} endereços:
+
+\begin{itemize}[noitemsep]
+  \item \texttt{addresses\_random.txt}: endereços uniformemente aleatórios ---
+        \emph{pior caso} para localidade.
+  \item \texttt{addresses\_location.txt}: 85\% dos acessos concentrados em páginas
+        vizinhas, com mudança de região a cada 200 acessos, reproduzindo
+        localidade de referência.
+\end{itemize}
+
+No \texttt{BACKING\_STORE.bin}, o byte na posição $i$ vale $i \bmod 256$; logo o
+valor lido em qualquer endereço equivale ao seu \textit{offset}, interpretado como
+\texttt{signed char}. Essa propriedade torna a validação direta.
+
+\subsection{Validação funcional da tradução}
+
+Exemplo: o endereço lógico \textbf{3278} ($= \texttt{0x0CCE}$) tem página
+$\texttt{0x0C} = 12$ e deslocamento $\texttt{0xCE} = 206$. Sendo o segundo quadro
+ocupado, resulta no endereço físico $1 \times 256 + 206 = 462$, e o byte lido é
+$206$, que como \texttt{signed char} vale $206 - 256 = -50$. A saída confirma:
+
+\begin{lstlisting}[numbers=none]
+Logical address: 3278 Physical address: 462 Value: -50
+\end{lstlisting}
+
+\subsection{Resultados quantitativos}
+
+\begin{center}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+\textbf{Cenário} & \textbf{Endereços} & \textbf{Faltas} & \textbf{Taxa de faltas} & \textbf{Taxa TLB} \\
+\midrule
+Aleatório  & 10.000 & 4.958 & 0,496 & 0,065 \\
+Localidade & 10.000 & 1.164 & 0,116 & 0,792 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{figure}[h]
+\centering
+\includegraphics[width=0.74\linewidth]{resultados.png}
+\caption{Indicadores (em \%) para os dois padrões de acesso.}
+\end{figure}
+
+\subsection{Análise}
+
+Os resultados confirmam o papel central da \textbf{localidade de referência}. No
+cenário aleatório, cada acesso tende a uma página distinta entre as 256; com apenas
+128 quadros e 16 entradas no TLB, há intensa rotatividade: quase metade dos acessos
+gera falta de página (0,496) e o TLB resolve apenas 6,5\%. Esse caso exercita
+fortemente a substituição por \textit{aging} (4.958 faltas em 128 quadros),
+validando os caminhos de seleção de vítima e invalidação.
+
+No cenário com localidade, o conjunto de trabalho de poucas páginas cabe na
+memória e no TLB: a taxa de faltas cai para 0,116 (concentrada nas trocas de
+região) e o TLB resolve 79,2\% das traduções --- mais de 12$\times$ a taxa do caso
+aleatório. Isso ilustra na prática por que hardware real investe nessa cache e por
+que programas com boa localidade são substancialmente mais rápidos.
+
+%==================== 5. CONCLUSÃO ====================
+\section{Conclusão}
+
+A implementação completa todos os \texttt{TODO} do projeto-base: decomposição em
+página/deslocamento, TLB com política FIFO, tabela de páginas com paginação por
+demanda a partir do \textit{backing store} e substituição por LRU aproximado via
+\textit{aging}, com invalidação coordenada de tabela e TLB. O código compila sem
+advertências (\texttt{-Wall -Wextra}) e executa corretamente sobre os dois
+conjuntos de entrada fornecidos.
+
+Os experimentos evidenciaram, de forma mensurável, o impacto da localidade de
+referência sobre faltas de página e acertos do TLB, reforçando os conceitos de
+hierarquia de memória. Como evolução, seria possível comparar o \textit{aging} com
+FIFO e LRU exato sobre as mesmas entradas, quantificando a qualidade da
+aproximação.
+
+%==================== 6. IA ====================
+\section{Uso de Inteligência Artificial}
+
+Conforme a Seção 9 do enunciado, registra-se de forma transparente o uso de IA, que
+auxiliou na \textbf{compreensão do projeto-base}, na \textbf{geração do código} dos
+\texttt{TODO} e na \textbf{depuração/validação}. Os \textit{prompts} seguiram o
+modelo \textbf{Spec-Driven Development (SDD)}: problema bem definido, requisitos
+funcionais e não funcionais e restrições explícitas.
+
+\subsection*{Prompt 1 --- Tradução e estatísticas}
+\begin{quote}\small\itshape
+``Dado o projeto-base anexado, complete os \texttt{TODO} de \texttt{main.c} e
+\texttt{statistics.c}. \textbf{Requisitos:} mascarar o endereço lógico para 16
+bits, extrair página (8 bits altos) e \textit{offset} (8 bits baixos), calcular o
+endereço físico; implementar os contadores e as taxas de falta e de acerto do TLB.
+\textbf{Restrições:} não alterar assinaturas nem o formato de saída do template;
+compilar com \texttt{-Wall -Wextra} sem advertências.''
+\end{quote}
+
+\subsection*{Prompt 2 --- TLB FIFO}
+\begin{quote}\small\itshape
+``Implemente \texttt{tlb\_lookup}, \texttt{tlb\_insert} e \texttt{tlb\_remove}
+segundo a política descrita no cabeçalho: atualizar se a página já existir, usar
+entrada inválida quando houver e, com o TLB cheio, substituir via FIFO usando o
+índice \texttt{fifo\_next}.''
+\end{quote}
+
+\subsection*{Prompt 3 --- Tabela de páginas e aging}
+\begin{quote}\small\itshape
+``Complete \texttt{page\_table.c}. \textbf{Especificação do aging (8 bits):} a cada
+acesso, para cada página válida, deslocar o contador à direita, inserir o bit de
+referência no MSB e zerar o bit. \textbf{Regra adicional:} ao carregar uma página
+(\texttt{page\_table\_update}), reiniciar contador e bit de referência.''
+\end{quote}
+
+\subsection*{Prompt 4 --- Falta de página e substituição}
+\begin{quote}\small\itshape
+``Implemente \texttt{handle\_page\_fault}, \texttt{select\_victim\_page} e
+\texttt{read\_memory}. \textbf{Regra:} sem quadro livre, escolher a página válida
+de menor \texttt{aging\_counter}, invalidá-la na tabela e no TLB, ler a página do
+\texttt{BACKING\_STORE.bin} via \texttt{fseek}/\texttt{fread} e atualizar os
+mapeamentos. \textbf{Restrição:} tratar erros de I/O.''
+\end{quote}
+
+\subsection*{Prompt 5 --- Validação e testes}
+\begin{quote}\small\itshape
+``Gere os dados com o \texttt{generate\_data.py} do projeto-base, compile, execute
+sobre os dois arquivos de endereços, valide manualmente uma tradução e analise as
+taxas de falta de página e de acerto do TLB.''
+\end{quote}
+
+\paragraph{Responsabilidade técnica.} Em conformidade com a Seção 9.3, o grupo é
+integralmente responsável pelo código entregue. Todas as decisões --- intervalo de
+\textit{aging} por acesso, reinício do contador na carga da página, invalidação
+coordenada tabela/TLB e política de inserção no TLB --- foram compreendidas,
+revisadas e podem ser defendidas pelos integrantes.
+
+\end{document}
